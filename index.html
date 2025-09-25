@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Filter Lab v2 — Click-to-set cutoff, HiDPI/Responsive plots</title>
+  <style>
+    :root{
+      --bg:#0f1222; --panel:#161a2e; --text:#e8ecf1; --sub:#9fb0c3; --accent:#6ae3ff; --accent2:#a7ff6a; --warn:#ffb86b; --grid:#26304a;
+      --plot-h: clamp(240px, 34vh, 460px);
+    }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--text);}    
+    header{padding:20px 16px;background:linear-gradient(180deg,#171b31, #11142a);}    
+    h1{margin:.2rem 0 0 0;font-weight:700;font-size:1.6rem}
+    p.topnote{margin:.4rem 0 0 0;color:var(--sub)}
+    main{padding:16px;display:grid;gap:16px;grid-template-columns:1.2fr .8fr}
+    @media (max-width: 1100px){ main{grid-template-columns:1fr} }
+
+    .card{background:var(--panel);border:1px solid #1f2442;border-radius:12px; padding:14px; box-shadow:0 6px 18px rgba(0,0,0,.25)}
+    .card h2{font-size:1.1rem;margin:0 0 .8rem 0}
+    .controls{display:grid;grid-template-columns:repeat(2, minmax(0,1fr)); gap:10px}
+    .controls .row{display:flex;align-items:center;gap:10px}
+    .controls label{font-size:.9rem;color:var(--sub);min-width:120px}
+    .controls input[type="range"]{width:100%}
+    .controls input[type="number"]{width:100%; background:#0d1024; color:var(--text); border:1px solid #2a335c; border-radius:8px; padding:6px}
+    select, button{background:#0d1024; color:var(--text); border:1px solid #2a335c; border-radius:8px; padding:8px 10px}
+    button{cursor:pointer}
+    button.primary{background:linear-gradient(180deg,#0d3a52,#092a3d); border-color:#0b4a66}
+    button:disabled{opacity:.4; cursor:not-allowed}
+    .row .grow{flex:1}
+    .small{font-size:.85rem;color:var(--sub)}
+    .hint{color:var(--warn)}
+
+    .plot{position:relative}
+    canvas{width:100%; height:var(--plot-h); background:#0b0f21; border:1px solid #1f2442; border-radius:10px; display:block}
+    .legend{display:flex; gap:12px; align-items:center; color:var(--sub); font-size:.9rem}
+    .legend .swatch{width:14px;height:14px;border-radius:3px;display:inline-block}
+    .hud{position:absolute; right:10px; top:10px; background:#0e132a; border:1px solid #273159; color:#cfe3ff; padding:6px 8px; border-radius:8px; font-size:.85rem; pointer-events:none; opacity:.9}
+    .hud .mono{font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace}
+
+    footer{padding:20px 16px;color:var(--sub)}
+    .cols2{display:grid; grid-template-columns:1fr 1fr; gap:10px}
+    .muted{color:var(--sub)}
+    .mono{font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Filter Lab v2 — Interactive Biquad Filters</h1>
+    <p class="topnote">Now with <b>HiDPI/Responsive</b> plots for clarity on big screens and <b>click/drag to set cutoff</b> on the response graph.</p>
+  </header>
+
+  <main>
+    <section class="card" id="vizCard">
+      <h2>Visualizations</h2>
+      <div class="legend" style="margin-bottom:8px">
+        <span class="swatch" style="background:var(--accent)"></span> Theoretical |H(f)| (dB)
+        <span class="swatch" style="background:var(--accent2)"></span> Live spectrum (dB)
+      </div>
+      <div class="plot">
+        <canvas id="respCanvas" title="Theoretical frequency response (click/drag to set cutoff)"></canvas>
+        <div class="hud" id="respHud">f: <span class="mono" id="hudF">—</span> · |H|: <span class="mono" id="hudMag">—</span> dB · Q: <span class="mono" id="hudQ">—</span></div>
+      </div>
+      <div style="height:10px"></div>
+      <div class="plot">
+        <canvas id="specCanvas" title="Live spectrum (post‑filter)"></canvas>
+      </div>
+      <div class="small" style="margin-top:8px">Frequency axis: logarithmic 20 Hz → 20 kHz. Magnitude axis: −60 dB to +10 dB. Tip: <b>click/drag</b> the top plot to change cutoff/center frequency.</div>
+    </section>
+
+    <section class="card" id="ctrlCard">
+      <h2>Controls</h2>
+      <div class="controls">
+        <div class="row">
+          <label for="sourceSel">Source</label>
+          <select id="sourceSel" class="grow">
+            <option value="sine">Sine</option>
+            <option value="square">Square</option>
+            <option value="sawtooth">Sawtooth</option>
+            <option value="noise">White noise</option>
+            <option value="file">Audio file…</option>
+            <option value="mic">Microphone</option>
+          </select>
+        </div>
+        <div class="row" id="fileRow" style="display:none">
+          <label>Upload</label>
+          <input type="file" id="fileInput" accept="audio/*" class="grow" />
+        </div>
+        <div class="row">
+          <label for="oscFreq">Oscillator Freq (Hz)</label>
+          <input type="range" id="oscFreq" min="50" max="5000" step="1" value="440" class="grow" />
+          <input type="number" id="oscFreqNum" min="20" max="20000" step="1" value="440" style="width:120px" />
+        </div>
+        <div class="row">
+          <label for="volume">Output Volume</label>
+          <input type="range" id="volume" min="0" max="1" step="0.01" value="0.5" class="grow" />
+          <span id="volVal" style="width:60px;text-align:right">0.50</span>
+        </div>
+        <div class="row">
+          <label for="filterType">Filter Type</label>
+          <select id="filterType" class="grow">
+            <option value="lowpass">Low‑pass</option>
+            <option value="highpass">High‑pass</option>
+            <option value="bandpass">Band‑pass (constant skirt gain)</option>
+            <option value="notch">Band‑stop (Notch)</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="cutoff">Cutoff / Center (Hz)</label>
+          <input type="range" id="cutoff" min="20" max="20000" step="1" value="1000" class="grow" />
+          <input type="number" id="cutoffNum" min="20" max="20000" step="1" value="1000" style="width:120px" />
+        </div>
+        <div class="row">
+          <label for="q">Q (sharpness)</label>
+          <input type="range" id="q" min="0.1" max="30" step="0.1" value="1" class="grow" />
+          <input type="number" id="qNum" min="0.1" max="30" step="0.1" value="1" style="width:120px" />
+        </div>
+        <div class="row">
+          <label for="bypass">Bypass</label>
+          <input type="checkbox" id="bypass" />
+          <span class="small">Route source directly to output (no filtering)</span>
+        </div>
+        <div class="row">
+          <label for="smooth">Spectrum Smoothing</label>
+          <input type="range" id="smooth" min="0" max="0.95" step="0.01" value="0.7" class="grow" />
+          <span id="smoothVal" style="width:60px;text-align:right">0.70</span>
+        </div>
+        <div class="row">
+          <label>Playback</label>
+          <div class="grow cols2">
+            <button id="startBtn" class="primary">▶ Start</button>
+            <button id="stopBtn">■ Stop</button>
+          </div>
+        </div>
+        <div class="row">
+          <label>Quick demo</label>
+          <div class="grow cols2">
+            <button id="sweepBtn">10s Sweep 20 Hz → 20 kHz</button>
+            <button id="resetBtn">Reset defaults</button>
+          </div>
+        </div>
+        <div class="row">
+          <label>Status</label>
+          <div class="grow small" id="status">Idle</div>
+        </div>
+        <div class="row">
+          <label>Notes</label>
+          <div class="grow small">
+            Microphone requires HTTPS (or localhost). File playback decodes in your browser—no uploads.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" style="grid-column: 1 / -1">
+      <h2>How it works</h2>
+      <p>
+        Uses the browser's <span class="mono">Web Audio API</span> with a <b>BiquadFilterNode</b> for Low‑pass, High‑pass, Band‑pass, or Notch. The top plot shows the
+        theoretical frequency response via <span class="mono">getFrequencyResponse()</span>; the bottom plot shows the live post‑filter spectrum using an
+        <span class="mono">AnalyserNode</span>. Click/drag on the top plot to set the cutoff/center frequency.
+      </p>
+    </section>
+  </main>
+
+  <footer>
+    <div class="small">
+      Save as <b>filter-lab-v2.html</b> and open in Chrome/Edge/Firefox (Safari too). Graphs auto-scale for clarity on large/high‑DPI displays.
+    </div>
+  </footer>
+
+<script>
+(() => {
+  const $ = sel => document.querySelector(sel);
+  const UI = {
+    sourceSel: $('#sourceSel'), fileRow: $('#fileRow'), fileInput: $('#fileInput'),
+    oscFreq: $('#oscFreq'), oscFreqNum: $('#oscFreqNum'),
+    volume: $('#volume'), volVal: $('#volVal'),
+    filterType: $('#filterType'),
+    cutoff: $('#cutoff'), cutoffNum: $('#cutoffNum'),
+    q: $('#q'), qNum: $('#qNum'),
+    bypass: $('#bypass'),
+    smooth: $('#smooth'), smoothVal: $('#smoothVal'),
+    startBtn: $('#startBtn'), stopBtn: $('#stopBtn'), sweepBtn: $('#sweepBtn'), resetBtn: $('#resetBtn'),
+    status: $('#status'),
+    respCanvas: $('#respCanvas'), specCanvas: $('#specCanvas'),
+    hud: $('#respHud'), hudF: $('#hudF'), hudMag: $('#hudMag'), hudQ: $('#hudQ'),
+  };
+
+  // ===== Audio graph =====
+  let ctx; let gain; let analyser; let biquad; let srcNode = null;
+  const state = { running:false, lastFileBuffer:null, sampleRate:48000 };
+
+  function ensureAudio(){
+    if (!ctx){
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      state.sampleRate = ctx.sampleRate;
+      gain = ctx.createGain(); gain.gain.value = parseFloat(UI.volume.value);
+      analyser = ctx.createAnalyser(); analyser.fftSize = 2048; analyser.smoothingTimeConstant = parseFloat(UI.smooth.value);
+      biquad = ctx.createBiquadFilter(); updateFilter();
+      gain.connect(analyser); analyser.connect(ctx.destination);
+    }
+  }
+  function connectGraph(){ if (!srcNode) return; try{ srcNode.disconnect(); }catch(e){} if (UI.bypass.checked){ srcNode.connect(gain);} else { srcNode.connect(biquad); biquad.connect(gain);} }
+  function updateFilter(){ if (!biquad) return; biquad.type = UI.filterType.value; const f = clamp(parseFloat(UI.cutoff.value),20,20000); const q = clamp(parseFloat(UI.q.value),0.0001,1000); biquad.frequency.setTargetAtTime(f, ctx?ctx.currentTime:0, 0.01); biquad.Q.setTargetAtTime(q, ctx?ctx.currentTime:0, 0.01); }
+  function clamp(x,lo,hi){ return Math.max(lo, Math.min(hi,x)); }
+
+  function stopSource(){ if (srcNode){ try{ if (srcNode.stop) srcNode.stop(); if (srcNode.mediaStream){ srcNode.mediaStream.getTracks().forEach(t=>t.stop()); } srcNode.disconnect(); }catch(e){} srcNode=null; } }
+  function createOsc(type='sine', f=440){ const o = ctx.createOscillator(); o.type=type; o.frequency.value=f; return o; }
+  function createNoise(lenSec=2){ const len = Math.floor(lenSec*ctx.sampleRate); const buf = ctx.createBuffer(1,len,ctx.sampleRate); const d = buf.getChannelData(0); for(let i=0;i<len;i++) d[i]=Math.random()*2-1; const s = ctx.createBufferSource(); s.buffer=buf; s.loop=true; return s; }
+  async function createMic(){ const stream = await navigator.mediaDevices.getUserMedia({audio:true}); const node = ctx.createMediaStreamSource(stream); node.mediaStream=stream; return node; }
+  function createFromBuffer(buf){ const s=ctx.createBufferSource(); s.buffer=buf; s.loop=true; return s; }
+
+  async function start(){ ensureAudio(); if (state.running){ setStatus('Already running'); return; } const t = UI.sourceSel.value; if (t==='sine'||t==='square'||t==='sawtooth'){ srcNode=createOsc(t, parseFloat(UI.oscFreq.value)); } else if (t==='noise'){ srcNode=createNoise(2); } else if (t==='mic'){ try{ srcNode = await createMic(); }catch(err){ alert('Microphone access failed. Use HTTPS or localhost.\n'+err); return; } } else if (t==='file'){ if (!state.lastFileBuffer){ alert('Choose an audio file first.'); return; } srcNode=createFromBuffer(state.lastFileBuffer);} connectGraph(); if (srcNode.start) srcNode.start(); if (ctx.state==='suspended') await ctx.resume(); state.running=true; setStatus(`Running · SR ${ctx.sampleRate} Hz`); }
+  async function stop(){ stopSource(); state.running=false; setStatus('Stopped'); }
+  function setStatus(msg){ UI.status.textContent=msg; }
+
+  function resetDefaults(){ UI.sourceSel.value='sine'; UI.oscFreq.value=UI.oscFreqNum.value=440; UI.volume.value=0.5; UI.volVal.textContent='0.50'; if(gain) gain.gain.value=0.5; UI.filterType.value='lowpass'; UI.cutoff.value=UI.cutoffNum.value=1000; UI.q.value=UI.qNum.value=1; UI.smooth.value=0.7; UI.smoothVal.textContent='0.70'; if (analyser) analyser.smoothingTimeConstant=0.7; UI.bypass.checked=false; updateFilter(); }
+
+  // File input
+  UI.fileInput.addEventListener('change', async (e)=>{ const file = e.target.files&&e.target.files[0]; if(!file){ state.lastFileBuffer=null; return;} ensureAudio(); setStatus('Decoding file…'); try{ const ab = await file.arrayBuffer(); const buf = await ctx.decodeAudioData(ab); state.lastFileBuffer = buf; setStatus(`Loaded file (${Math.round(buf.duration)} s, ${buf.numberOfChannels} ch)`); }catch(err){ console.error(err); alert('Could not decode this audio file.'); setStatus('File decode failed'); } });
+  UI.sourceSel.addEventListener('change', ()=>{ UI.fileRow.style.display = UI.sourceSel.value==='file' ? '' : 'none'; });
+  UI.oscFreq.addEventListener('input', ()=>{ UI.oscFreqNum.value=UI.oscFreq.value; if (srcNode&&srcNode.frequency) srcNode.frequency.setTargetAtTime(parseFloat(UI.oscFreq.value), ctx.currentTime, 0.01); });
+  UI.oscFreqNum.addEventListener('input', ()=>{ const v=clamp(parseFloat(UI.oscFreqNum.value||0),20,20000); UI.oscFreq.value=String(v); if (srcNode&&srcNode.frequency) srcNode.frequency.setTargetAtTime(v, ctx.currentTime, 0.01); });
+  UI.volume.addEventListener('input', ()=>{ const v=parseFloat(UI.volume.value); UI.volVal.textContent=v.toFixed(2); if (gain) gain.gain.setTargetAtTime(v, ctx.currentTime, 0.01); });
+  function syncCutoff(v){ const val=clamp(parseFloat(v||0),20,20000); UI.cutoff.value=String(val); UI.cutoffNum.value=String(val);}  
+  function syncQ(v){ const val=clamp(parseFloat(v||0),0.1,30); UI.q.value=String(val); UI.qNum.value=String(val);}  
+  UI.filterType.addEventListener('change', updateFilter);
+  UI.cutoff.addEventListener('input', ()=>{ syncCutoff(UI.cutoff.value); updateFilter(); });
+  UI.cutoffNum.addEventListener('input', ()=>{ syncCutoff(UI.cutoffNum.value); updateFilter(); });
+  UI.q.addEventListener('input', ()=>{ syncQ(UI.q.value); updateFilter(); });
+  UI.qNum.addEventListener('input', ()=>{ syncQ(UI.qNum.value); updateFilter(); });
+  UI.bypass.addEventListener('change', connectGraph);
+  UI.smooth.addEventListener('input', ()=>{ const v=parseFloat(UI.smooth.value); UI.smoothVal.textContent=v.toFixed(2); if(analyser) analyser.smoothingTimeConstant=v; });
+  UI.startBtn.addEventListener('click', start);
+  UI.stopBtn.addEventListener('click', stop);
+  UI.resetBtn.addEventListener('click', resetDefaults);
+  UI.sweepBtn.addEventListener('click', async ()=>{ ensureAudio(); const osc=ctx.createOscillator(); osc.type='sine'; const startF=20,endF=20000,dur=10; osc.frequency.setValueAtTime(startF, ctx.currentTime); osc.frequency.exponentialRampToValueAtTime(endF, ctx.currentTime+dur); osc.connect(UI.bypass.checked?gain:biquad); if (!state.running && ctx.state==='suspended') await ctx.resume(); setStatus('Sweep running (10 s)…'); osc.start(); setTimeout(()=>{ try{osc.stop(); osc.disconnect(); setStatus('Sweep finished');}catch(e){} }, dur*1000+120); });
+
+  // ===== Drawing (HiDPI/responsive) =====
+  const respCtx = UI.respCanvas.getContext('2d');
+  const specCtx = UI.specCanvas.getContext('2d');
+  const DPR = ()=> window.devicePixelRatio || 1;
+
+  function resizeCanvas(canvas){
+    const dpr = DPR();
+    const rect = canvas.getBoundingClientRect();
+    const needW = Math.max(1, Math.round(rect.width * dpr));
+    const needH = Math.max(1, Math.round(rect.height * dpr));
+    if (canvas.width !== needW || canvas.height !== needH){
+      canvas.width = needW; canvas.height = needH;
+    }
+    const ctx2d = canvas.getContext('2d');
+    ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0); // draw in CSS pixels
+  }
+
+  function resizeAll(){ resizeCanvas(UI.respCanvas); resizeCanvas(UI.specCanvas); }
+  const ro = new ResizeObserver(resizeAll); ro.observe(UI.respCanvas); ro.observe(UI.specCanvas);
+  window.addEventListener('resize', resizeAll);
+
+  // Utility mapping (use CSS pixel sizes)
+  function getSizes(ctx2d){ return { w: ctx2d.canvas.clientWidth, h: ctx2d.canvas.clientHeight }; }
+  function mapFreqToX(f, w){ const fMin=20, fMax=20000; const logMin=Math.log10(fMin), logMax=Math.log10(fMax); const t=(Math.log10(f)-logMin)/(logMax-logMin); return t*w; }
+  function mapXToFreq(x, w){ const fMin=20, fMax=20000; const logMin=Math.log10(fMin), logMax=Math.log10(fMax); const t = x/w; const lf = logMin + t*(logMax-logMin); return Math.pow(10, lf); }
+  function mapDbToY(db, h){ const topDb=10, bottomDb=-60; const t=(db-topDb)/(bottomDb-topDb); return t*h; }
+  function labelFreq(f){ return f>=1000 ? (f/1000).toFixed(f%1000===0?0:2)+' kHz' : f.toFixed(0)+' Hz'; }
+
+  const freqBins = (()=>{ const N=1024; const arr=new Float32Array(N); const fMin=20,fMax=20000; const logMin=Math.log10(fMin), logMax=Math.log10(fMax); for(let i=0;i<N;i++){ const t=i/(N-1); arr[i]=Math.pow(10, logMin+t*(logMax-logMin)); } return arr; })();
+  const magResponse = new Float32Array(freqBins.length);
+  const phaseResponse = new Float32Array(freqBins.length);
+
+  let hoverX = null; // CSS px in respCanvas
+
+  function drawBackground(ctx2d, label){
+    const {w,h} = getSizes(ctx2d);
+    ctx2d.clearRect(0,0,w,h);
+    // Grid (stronger for clarity)
+    ctx2d.strokeStyle = 'rgba(120,140,175,0.2)';
+    ctx2d.lineWidth = 1;
+
+    // Horizontal 10 dB lines
+    const topDb=10, bottomDb=-60;
+    ctx2d.font = '12px system-ui, sans-serif'; ctx2d.fillStyle = '#92a5c1';
+    for(let db=topDb; db>=bottomDb; db-=10){ const y=mapDbToY(db,h); ctx2d.beginPath(); ctx2d.moveTo(0,y); ctx2d.lineTo(w,y); ctx2d.stroke(); ctx2d.fillText(`${db} dB`, 6, y-2); }
+
+    // Vertical log markers
+    const marks=[20,50,100,200,500,1000,2000,5000,10000,20000];
+    marks.forEach(f=>{ const x=mapFreqToX(f,w); ctx2d.beginPath(); ctx2d.moveTo(x,0); ctx2d.lineTo(x,h); ctx2d.stroke(); ctx2d.fillText(labelFreq(f), x+4, 14); });
+
+    // Axis label
+    ctx2d.fillStyle = '#9fb0c3'; ctx2d.fillText(label, 6, h-6);
+  }
+
+  function drawResponse(){
+    const ctx2d = respCtx; const {w,h} = getSizes(ctx2d);
+    drawBackground(ctx2d, 'Theoretical |H(f)|');
+    if (!biquad) return;
+    biquad.getFrequencyResponse(freqBins, magResponse, phaseResponse);
+
+    // Magnitude curve
+    ctx2d.beginPath();
+    for(let i=0;i<freqBins.length;i++){
+      const f=freqBins[i];
+      const db = 20*Math.log10(Math.max(1e-8, magResponse[i]));
+      const x = mapFreqToX(f,w), y=mapDbToY(db,h);
+      if(i===0) ctx2d.moveTo(x,y); else ctx2d.lineTo(x,y);
+    }
+    ctx2d.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent');
+    ctx2d.lineWidth = 2.2; ctx2d.stroke();
+
+    // Cutoff / center marker
+    const f0 = clamp(parseFloat(UI.cutoff.value),20,20000);
+    const x0 = mapFreqToX(f0,w);
+    ctx2d.strokeStyle = '#4a6f95'; ctx2d.setLineDash([5,4]);
+    ctx2d.beginPath(); ctx2d.moveTo(x0,0); ctx2d.lineTo(x0,h); ctx2d.stroke();
+    ctx2d.setLineDash([]);
+    ctx2d.fillStyle = '#c8d7ea'; ctx2d.font = '12px system-ui, sans-serif';
+    ctx2d.fillText('f₀ '+labelFreq(f0), Math.min(w-90, x0+6), 26);
+
+    // Hover vertical guide
+    if (hoverX!=null){
+      const fH = mapXToFreq(hoverX, w);
+      // compute |H| at hover frequency (interpolate via getFrequencyResponse using a single bin array)
+      const tempF = new Float32Array([fH]); const tempMag = new Float32Array(1); const tempPh = new Float32Array(1);
+      biquad.getFrequencyResponse(tempF, tempMag, tempPh);
+      const dbH = 20*Math.log10(Math.max(1e-8, tempMag[0]));
+      const yH = mapDbToY(dbH, h);
+      ctx2d.strokeStyle = 'rgba(255,255,255,0.35)'; ctx2d.setLineDash([2,3]);
+      ctx2d.beginPath(); ctx2d.moveTo(hoverX,0); ctx2d.lineTo(hoverX,h); ctx2d.stroke();
+      ctx2d.setLineDash([]);
+      // Small dot on curve
+      ctx2d.fillStyle = '#fff'; ctx2d.beginPath(); ctx2d.arc(hoverX, yH, 2.2, 0, Math.PI*2); ctx2d.fill();
+      // HUD update
+      UI.hudF.textContent = labelFreq(fH);
+      UI.hudMag.textContent = dbH.toFixed(1);
+      UI.hudQ.textContent = parseFloat(UI.q.value).toFixed(2);
+    } else {
+      UI.hudF.textContent = '—'; UI.hudMag.textContent='—'; UI.hudQ.textContent=parseFloat(UI.q.value).toFixed(2);
+    }
+  }
+
+  const specArray = new Float32Array(1024);
+  function drawSpectrum(){
+    const ctx2d = specCtx; const {w,h} = getSizes(ctx2d);
+    drawBackground(ctx2d, 'Live spectrum');
+    if (!analyser) return;
+    analyser.getFloatFrequencyData(specArray);
+    const N = analyser.frequencyBinCount; const nyquist = (ctx?ctx.sampleRate:48000)/2;
+
+    ctx2d.beginPath(); let moved=false;
+    for(let i=0;i<N;i++){
+      const f = i/N*nyquist; if (f<20) continue;
+      const db = Math.max(-60, Math.min(10, specArray[i]));
+      const x = mapFreqToX(Math.max(20,f), w); const y = mapDbToY(db, h);
+      if (!moved){ ctx2d.moveTo(x,y); moved=true;} else { ctx2d.lineTo(x,y); }
+    }
+    ctx2d.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent2');
+    ctx2d.lineWidth = 2; ctx2d.stroke();
+  }
+
+  function animationLoop(){ drawResponse(); drawSpectrum(); requestAnimationFrame(animationLoop); }
+  
+  // ===== Pointer interaction on response canvas =====
+  let dragging=false;
+  function setCutoffFromX(xCss){ const {w} = getSizes(respCtx); const f = clamp(mapXToFreq(xCss, w), 20, 20000); UI.cutoff.value=UI.cutoffNum.value = Math.round(f); updateFilter(); }
+  function onPointerMove(e){ const rect = UI.respCanvas.getBoundingClientRect(); const x = e.clientX - rect.left; hoverX = Math.max(0, Math.min(rect.width, x)); if (dragging){ setCutoffFromX(hoverX); } }
+  UI.respCanvas.addEventListener('pointerdown', (e)=>{ UI.respCanvas.setPointerCapture(e.pointerId); dragging=true; onPointerMove(e); });
+  UI.respCanvas.addEventListener('pointermove', onPointerMove);
+  UI.respCanvas.addEventListener('pointerup', (e)=>{ dragging=false; UI.respCanvas.releasePointerCapture(e.pointerId); });
+  UI.respCanvas.addEventListener('pointerleave', ()=>{ if(!dragging) hoverX=null; });
+  UI.respCanvas.addEventListener('click', (e)=>{ onPointerMove(e); });
+
+  // Init
+  function init(){ resizeAll(); resetDefaults(); animationLoop(); }
+  init();
+})();
+</script>
+</body>
+</html>
